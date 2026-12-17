@@ -1,6 +1,6 @@
 'use strict';
 // Read XLSX locally; no third-party library, no external upload during parsing.
-async function readStudentXlsx(file, template) {
+async function readStudentXlsx(file, template, rawWorkbook=false) {
   const fail = () => { throw new Error('Excel の形式を確認してください。'); };
   if (file.size > 20*1024*1024) throw Error('20MB以下のExcelを選択してください。');
   const bytes = new Uint8Array(await file.arrayBuffer()), d = new DataView(bytes.buffer);
@@ -57,24 +57,27 @@ async function readStudentXlsx(file, template) {
   }
   function value(c){const t=c.getAttribute('t'),raw=children(c,'v')[0]?.textContent??'';if(t==='inlineStr')return rich(children(c,'is')[0]);if(t==='s'){if(!/^\d+$/.test(raw)||shared[Number(raw)]===undefined)fail();return shared[Number(raw)];}if(t==='e')return raw;if(t==='b')return raw==='1'?'TRUE':'FALSE';return (!t||t==='n')&&raw!==''?formatNumber(raw,c.getAttribute('s')):raw;}
   function idx(s){let n=0;for(const ch of s)n=n*26+ch.charCodeAt(0)-64;return n-1;}
-  const out=structuredClone(template); let found=new Set();
+  const out=rawWorkbook?{}:structuredClone(template); let found=new Set();
   for(const sheet of all(workbook,'sheet')){
     const name=sheet.getAttribute('name').trim(),key=name==='全員リスト'?'main':/^2019\s*[-–—〜～]\s*2020$/.test(name)?'archive':null;
-    if(!key)continue;if(found.has(key))fail();found.add(key);
+    if(!rawWorkbook&&!key)continue;if(!rawWorkbook){if(found.has(key))fail();found.add(key);}
     const rid=sheet.getAttributeNS('http://schemas.openxmlformats.org/officeDocument/2006/relationships','id')||sheet.getAttribute('r:id');
     const rel=all(rels,'Relationship').find(x=>x.getAttribute('Id')===rid);if(!rel||rel.getAttribute('TargetMode')==='External')fail();
     let target=rel.getAttribute('Target');if(!target)fail();target=target.startsWith('/')?target.slice(1):'xl/'+target;
-    const doc=await xml(target), headers=template[key].headers;let columns=null, rows=[];
+    const doc=await xml(target), headers=rawWorkbook?null:template[key].headers;let columns=null, rows=[];
     for(const row of all(doc,'row')){
       const values=new Map();let last=-1;
       for(const c of children(row,'c')){const letters=/^([A-Z]+)\d+$/.exec(c.getAttribute('r')||'');last=letters?idx(letters[1]):last+1;if(last>16383)fail();values.set(last,value(c));}
+      if(rawWorkbook){rows.push({number:Number(row.getAttribute('r')),values:Object.fromEntries(values)});continue;}
       if(!columns){const labels=new Map([...values].map(([i,v])=>[v.trim(),i]));if(headers.every(h=>labels.has(h)))columns=headers.map(h=>labels.get(h));continue;}
       const r=columns.map(i=>values.get(i)||'');if(r[2].trim())rows.push(r);
       else if(r.some(v=>v.trim()))throw Error(`${name}: 学生名が空欄の行があります。Excelを確認してください。`);
     }
+    if(rawWorkbook){Object.defineProperty(out,name,{value:rows,enumerable:true});continue;}
     if(!columns)throw Error(`${name}: 必要な見出しが見つかりません。`);
     out[key].rows=rows;
   }
+  if(rawWorkbook)return out;
   if(!found.has('main')||!found.has('archive'))throw Error('「全員リスト」と「2019-2020」の2シートが必要です。');
   return out;
 }
@@ -90,7 +93,7 @@ excelFile.onchange=async()=>{
     await queue;
     if(!session||session.uid!==originalSession||dirty||conflict)throw Error('未保存の変更があります。保存状態をご確認ください。');
     const m=imported.main.rows.length,a=imported.archive.rows.length,c=imported.main.rows.filter(r=>r[0]==='現在').length;
-    if(!confirm(`Excel取込：全員 ${m} 件 / 現在 ${c} 件 / アーカイブ ${a} 件\n現在の全データを置き換えます。必要なバックアップは保存済みですか？`))return;
-    data=imported;save();switchView('main');await queue;
+    if(!confirm(`Excel取込：全員 ${m} 件 / 現在 ${c} 件 / アーカイブ ${a} 件\n学生一覧・アーカイブのみ置き換えます（学費データは保持）。必要なバックアップは保存済みですか？`))return;
+    data={...data,main:imported.main,archive:imported.archive};save();switchView('main');await queue;
   }catch(e){toast(e instanceof Error?e.message:'Excel取込に失敗しました。');}finally{excelButton.disabled=false;}
 };
