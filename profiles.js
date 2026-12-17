@@ -22,7 +22,49 @@ let thumbObserver=null;
 function startProfileRender(){thumbObserver?.disconnect();resetPhotoUrls();if(typeof IntersectionObserver==='function')thumbObserver=new IntersectionObserver(entries=>{for(let e of entries)if(e.isIntersecting){thumbObserver.unobserve(e.target);let info=e.target._photo;if(info)paintAvatar(e.target,info.ref,info.gen)}},{rootMargin:'100px'});}
 function renderStudentName(td,g,r){td.replaceChildren();let wrap=document.createElement('div');wrap.className='student-name-wrap';let a=avatarBox(),label=document.createElement('span');label.textContent=r[2]||'—';wrap.append(a,label);td.append(wrap);let ref=photoRef(g,r);if(ref){a._photo={ref,gen:photoGeneration};if(thumbObserver)thumbObserver.observe(a);else queueMicrotask(()=>paintAvatar(a,ref,photoGeneration));}}
 function normProfile(v){return String(v||'').normalize('NFKC').trim().replace(/\s+/g,' ').toUpperCase()}
-function profileTuition(r,g){let box=tel('section','profile-fees wide');box.append(tel('h3','','学費・貸借情報'));let s=TUITION_SPECS[0],rows=data.tuition?.sheets[0]?.rows||[],name=normProfile(r[2]),matches=rows.filter(x=>normProfile(x.values[s.nameCol])===name&&name),school=normProfile(r[1]),exact=matches.filter(x=>school&&normProfile(x.values[s.schoolCol])===school);if(matches.length===1&&exact.length===1&&data[g].rows.filter(x=>normProfile(x[2])===name&&normProfile(x[1])===school).length===1){let a=tuitionAmounts(exact[0].values,s);box.append(tel('p','sub','氏名・学校一致（回収管理のみ）· '+a.status));let vals=tel('div','tuition-values');vals.append(tuitionValue('回収対象額',yen(a.target)),tuitionValue('回収済額',yen(a.paid)),tuitionValue('計算残高',yen(a.balance)),tuitionValue('原本残高',yen(a.source)));box.append(vals)}else{box.append(tel('p','sub',matches.length?'同名候補 '+matches.length+' 件。本人確認が必要です。金額は自動合算しません。':'回収管理に一致する学生がありません。'))}let b=tel('button','','学費・貸借を検索');b.type='button';b.onclick=()=>{$('editor').close();switchView('tuition');tuitionFind(r[2])};box.append(b);return box}
+// Read-only links: match normalized full name + school, globally unique on both sides.
+// Never link by row number, name alone, or approximate spelling. Re-evaluate after imports/edits.
+function linkStudents(r,s){
+ if(s.kind==='school')return [];
+ const name=normProfile(r[s.nameCol]), school=normProfile(r[s.schoolCol]);
+ if(!name||!school)return [];
+ return ['main','archive'].flatMap(g=>data[g].rows.map((row,i)=>({g,i,row})).filter(x=>normProfile(x.row[2])===name&&normProfile(x.row[1])===school));
+}
+function feeLink(t,i){
+ const s=TUITION_SPECS[t],rows=data.tuition?.sheets[t]?.rows||[],rec=rows[i];
+ if(!rec||s.kind==='school')return null;
+ const matches=linkStudents(rec.values,s), n=normProfile(rec.values[s.nameCol]),school=normProfile(rec.values[s.schoolCol]);
+ const duplicates=rows.filter(x=>normProfile(x.values[s.nameCol])===n&&normProfile(x.values[s.schoolCol])===school).length;
+ return matches.length===1&&duplicates===1?matches[0]:null;
+}
+function profileTuition(r,g){
+ const box=tel('section','profile-fees wide');box.append(tel('h3','','学費・貸借情報'));
+ const n=normProfile(r[2]),school=normProfile(r[1]);
+ let linked=0,review=0;
+ TUITION_SPECS.forEach((s,t)=>{
+  if(s.kind==='school')return;
+  const rows=data.tuition?.sheets[t]?.rows||[];
+  const candidates=rows.map((rec,i)=>({rec,i})).filter(x=>n&&normProfile(x.rec.values[s.nameCol])===n);
+  if(!candidates.length)return;
+  const match=candidates.filter(x=>{const l=feeLink(t,x.i);return l&&l.g===g&&rowEquals(l.row,r)});
+  const section=tel('div','fee-linked-section');section.append(tel('h4','',s.label));
+  if(match.length!==1){review+=candidates.length;section.append(tel('p','tuition-warning','要確認：同名候補 '+candidates.length+' 件。学校・本人情報を確認してください。金額は表示しません。'));}
+  else{
+   linked++;const {rec,i}=match[0],a=tuitionAmounts(rec.values,s),vals=tel('div','tuition-values');
+   section.append(tel('p','sub','氏名・学校一致 · 照合候補（本人確認推奨）'));
+   if(s.kind==='recovery')vals.append(tuitionValue('回収対象額',yen(a.target)),tuitionValue('回収済額',yen(a.paid)),tuitionValue('計算残高',yen(a.balance)),tuitionValue('原本残高',yen(a.source)));
+   if(s.kind==='loan')vals.append(tuitionValue('貸借合計',yen(a.loan)));
+   if(s.kind==='refund')vals.append(tuitionValue('返金予定額',yen(a.planned)),tuitionValue('返金済額',yen(a.paid)),tuitionValue('残額（計算）',yen(a.balance)));
+   section.append(vals);
+   if(a.status==='要確認')section.append(tel('p','tuition-warning','原本・計算値を確認してください。'));
+   const b=tel('button','small','学費の詳細・編集');b.type='button';b.onclick=()=>{ $('editor').close();switchView('tuition');tuitionTab=t;tuitionPage=1;$('tuitionSearch').value=r[2];$('tuitionFilter').value='';renderTuition();openTuition(i);};section.append(b);
+  }
+  box.append(section);
+ });
+ if(!linked&&!review)box.append(tel('p','sub','一致する学費情報がありません。両方のExcelを取り込んでください。'));
+ box.append(tel('p','sub',`照合候補 ${linked} シート · 要確認 ${review} 件。シート間の金額は合算しません。`));
+ const b=tel('button','','学費・貸借を検索');b.type='button';b.onclick=()=>{$('editor').close();switchView('tuition');tuitionFind(r[2])};box.append(b);return box;
+}
 async function compressProfile(file){if(!file||file.size>20*1024*1024||!/^image\/(jpeg|png|webp|heic|heif)$/i.test(file.type))throw Error('20MB以下の対応画像（JPEG/PNG/WebP/HEIC）を選択してください。');let obj=URL.createObjectURL(file);try{let img=new Image();img.src=obj;await img.decode();let w=img.naturalWidth,h=img.naturalHeight;if(!w||!h||w*h>80000000)throw Error('画像が大きすぎます');let scale=Math.min(1,640/Math.max(w,h)),canvas=document.createElement('canvas');canvas.width=Math.max(1,Math.round(w*scale));canvas.height=Math.max(1,Math.round(h*scale));let ctx=canvas.getContext('2d');ctx.fillStyle='#fff';ctx.fillRect(0,0,canvas.width,canvas.height);ctx.drawImage(img,0,0,canvas.width,canvas.height);let blob=await new Promise(resolve=>canvas.toBlob(resolve,'image/jpeg',.82));if(!blob||blob.size>1024*1024)throw Error('写真を変換できません');return blob}finally{URL.revokeObjectURL(obj)}}
 function showProfileImage(ref){if(!ref)return;const dlg=$('photoViewer'),a=$('photoLarge');a.replaceChildren();a.textContent='読み込み中…';dlg.showModal();let gen=photoGeneration;paintAvatar(a,ref,gen,()=>dlg.open)}
 function profilePanel(g,i,r){let box=tel('section','profile-panel wide'),identity=tel('div','profile-identity'),a=avatarBox(true),info=tel('div','profile-person');info.append(tel('h3','',r[2]),tel('p','sub',[r[1],r[g==='main'?4:5],g==='main'?r[0]:''].filter(Boolean).join(' · ')));identity.append(a,info);box.append(identity);let ref=photoRef(g,r),eligible=uniqueRecord(data,g,r),gen=++profileGeneration;let note=tel('p','sub',eligible?'写真は非公開クラウドに保存されます。許可のある写真のみ登録してください。':'同一の学生情報が複数あるため写真登録できません。');let actions=tel('div','profile-actions');let pick=tel('input');pick.type='file';pick.accept='image/jpeg,image/png,image/webp,image/heic,image/heif';pick.hidden=true;let camera=pick.cloneNode();camera.setAttribute('capture','environment');let add=tel('button','',ref?'写真を変更':'写真を追加'),cam=tel('button','','カメラ撮影'),zoom=tel('button','','拡大'),del=tel('button','danger','写真を削除');for(let b of [add,cam,zoom,del])b.type='button';add.disabled=cam.disabled=!eligible;zoom.disabled=del.disabled=!ref;add.onclick=()=>pick.click();cam.onclick=()=>camera.click();zoom.onclick=()=>showProfileImage(ref);a.onclick=()=>{if(ref)showProfileImage(ref)};actions.append(add,cam,zoom,del,pick,camera);box.append(actions,note);
