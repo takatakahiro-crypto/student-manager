@@ -94,6 +94,6 @@ excelFile.onchange=async()=>{
     if(!session||session.uid!==originalSession||dirty||conflict)throw Error('未保存の変更があります。保存状態をご確認ください。');
     const m=imported.main.rows.length,a=imported.archive.rows.length,c=imported.main.rows.filter(r=>r[0]==='現在').length;
     if(!confirm(`Excel取込：全員 ${m} 件 / 現在 ${c} 件 / アーカイブ ${a} 件\n学生一覧・アーカイブのみ置き換えます（学費データは保持）。必要なバックアップは保存済みですか？`))return;
-    data={...data,main:imported.main,archive:imported.archive};save();switchView('main');await queue;
+    data=carryProfiles({...data,main:imported.main,archive:imported.archive});save();switchView('main');await queue;
   }catch(e){toast(e instanceof Error?e.message:'Excel取込に失敗しました。');}finally{excelButton.disabled=false;}
 };
